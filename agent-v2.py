@@ -41,6 +41,7 @@ class PatientInfo:
     email: Optional[str] = None
     appointment_time: Optional[str] = None
     appointment_doctor: Optional[str] = None
+    confirmation_sent: bool = False
 
 patient_info = PatientInfo()
 
@@ -107,10 +108,10 @@ def update_patient_info(content: str):
 
     # Insurance
     if "insurance" in content:
-        if "payer" in content:
-            patient_info.insurance_payer = re.search(r"payer.*?is (.+)", content).group(1).strip().title()
-        if "id" in content:
-            patient_info.insurance_id = re.search(r"id.*?is (.+)", content).group(1).strip().upper()
+        if "payer" in content and (m := re.search(r"payer.*?is (.+)", content)):
+            patient_info.insurance_payer = m.group(1).strip().title()
+        if "id" in content and (m := re.search(r"id.*?is (.+)", content)):
+            patient_info.insurance_id = m.group(1).strip().upper()
 
     # Referral
     if "referral" in content:
@@ -128,8 +129,8 @@ def update_patient_info(content: str):
             break
 
     # Address
-    if "address" in content:
-        patient_info.address = re.search(r"address.*?is (.+)", content).group(1).strip().title()
+    if "address" in content and (m := re.search(r"address.*?is (.+)", content)):
+        patient_info.address = m.group(1).strip().title()
 
     # Phone
     phone_match = re.search(r"\b(\d{3}[-.]?\d{3}[-.]?\d{4})\b", content)
@@ -150,7 +151,8 @@ def update_patient_info(content: str):
         if doctor_match:
             patient_info.appointment_doctor = doctor_match.group(2).title()
 
-    logger.info(f"Updated patient info: {patient_info}")
+    # Log which fields were set, not their values (values are PHI)
+    logger.info(f"Updated patient info fields: {[k for k, v in asdict(patient_info).items() if v is not None]}")
     
      # Offer available providers and times
     if is_information_complete() and not patient_info.appointment_time:
@@ -177,7 +179,7 @@ def send_confirmation_email():
     server.sendmail(msg['From'], msg['To'], text)
     server.quit()
 
-    logger.info(f"Confirmation email sent to {msg['To']}")
+    logger.info("Confirmation email sent")
 
 
 async def entrypoint(ctx: JobContext):
@@ -240,7 +242,8 @@ async def entrypoint(ctx: JobContext):
         if not is_information_complete():
             missing_fields = [field for field, value in asdict(patient_info).items() if value is None]
             agent.say(f"I still need to collect information about: {', '.join(missing_fields)}. Can you please provide that?")
-        elif "scheduled" in msg.content.lower(): #having trouble in pin pointing the correct word to pick out the sentences to match for this
+        elif "scheduled" in msg.content.lower() and not patient_info.confirmation_sent: #having trouble in pin pointing the correct word to pick out the sentences to match for this
+            patient_info.confirmation_sent = True  # send at most one confirmation per call
             send_confirmation_email()
             agent.say("Thank you for scheduling your appointment. You will receive a confirmation email shortly.")
     agent.start(ctx.room, participant)
